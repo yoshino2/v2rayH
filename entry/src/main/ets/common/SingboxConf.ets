@@ -205,7 +205,7 @@ export const VPN_SINGBOX_PORT: number = 10810;
 export const TEST_SINGBOX_PORT: number = 10812;
 
 function buildFullConfig(s: ServerConfig, listenPort: number): string {
-  let log = '{' + q('level') + ':' + q('warn') + '}';
+  let log = '{' + q('level') + ':' + q('error') + '}';
   let dnsServer = '{' + q('type') + ':' + q('local') + ',' + q('tag') + ':' + q('dns-local') + '}';
   let dns = '{' + q('servers') + ':[' + dnsServer + ']}';
   let inbound = '{' + q('type') + ':' + q('mixed') + ',' + q('tag') + ':' + q('in-mixed') + ','

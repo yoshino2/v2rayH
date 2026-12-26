@@ -17,6 +17,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"runtime/debug"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -326,6 +327,13 @@ done:
 		}
 	}
 	return C.double(-1)
+}
+
+// The data plane allocates a buffer per packet batch; the default GC target
+// (100%) collects twice as often as needed on a phone with gigabytes free,
+// and every collection pauses the forwarding goroutines. 200% halves that.
+func init() {
+	debug.SetGCPercent(200)
 }
 
 func main() {}

@@ -1,0 +1,171 @@
+diff --git a/entry/src/main/cpp/napi_init.cpp b/entry/src/main/cpp/napi_init.cpp
+index 8243e3d..10aefea 100644
+--- a/entry/src/main/cpp/napi_init.cpp
++++ b/entry/src/main/cpp/napi_init.cpp
+@@ -1,3 +1,4 @@
++#include <cstdlib>
+ #include "napi/native_api.h"
+ #include "libxray.h"
+ 
+@@ -53,6 +54,7 @@ static napi_value NativeGetLastError(napi_env env, napi_callback_info info)
+ 
+     napi_value ret;
+     napi_create_string_utf8(env, msg != nullptr ? msg : "", NAPI_AUTO_LENGTH, &ret);
++    free(msg);
+     return ret;
+ }
+ 
+@@ -140,6 +142,7 @@ static napi_value NativeGetSingboxError(napi_env env, napi_callback_info info)
+ 
+     napi_value ret;
+     napi_create_string_utf8(env, msg != nullptr ? msg : "", NAPI_AUTO_LENGTH, &ret);
++    free(msg);
+     return ret;
+ }
+ 
+diff --git a/entry/src/main/ets/common/SingboxConf.ets b/entry/src/main/ets/common/SingboxConf.ets
+index 79e0a6c..00a3fdd 100644
+--- a/entry/src/main/ets/common/SingboxConf.ets
++++ b/entry/src/main/ets/common/SingboxConf.ets
+@@ -205,7 +205,7 @@ export const VPN_SINGBOX_PORT: number = 10810;
+ export const TEST_SINGBOX_PORT: number = 10812;
+ 
+ function buildFullConfig(s: ServerConfig, listenPort: number): string {
+-  let log = '{' + q('level') + ':' + q('warn') + '}';
++  let log = '{' + q('level') + ':' + q('error') + '}';
+   let dnsServer = '{' + q('type') + ':' + q('local') + ',' + q('tag') + ':' + q('dns-local') + '}';
+   let dns = '{' + q('servers') + ':[' + dnsServer + ']}';
+   let inbound = '{' + q('type') + ':' + q('mixed') + ',' + q('tag') + ':' + q('in-mixed') + ','
+diff --git a/entry/src/main/ets/common/XrayConf.ets b/entry/src/main/ets/common/XrayConf.ets
+index e2d24bd..32e7ff4 100644
+--- a/entry/src/main/ets/common/XrayConf.ets
++++ b/entry/src/main/ets/common/XrayConf.ets
+@@ -251,7 +251,9 @@ function buildProxyOutbound(s: ServerConfig): string {
+ const TUN_INBOUND: string = '{"tag":"tun-in","protocol":"tun","settings":{"name":"vpn-tun","mtu":1500,"userLevel":0}'
+   + ',"sniffing":{"enabled":true,"destOverride":["http","tls","quic"],"routeOnly":true}}';
+ const LOCAL_PROXY_INBOUND: string = '{"tag":"http-in","protocol":"http","listen":"127.0.0.1","port":10809,"settings":{"auth":"noauth"}}';
+-const DIRECT_OUTBOUND: string = '{"protocol":"freedom","tag":"direct"}';
++// 直连出站同样吃 TCP 调优（bbr/TFO/保活）：国内直连流量占比不低，之前只有代理出站有 sockopt
++const DIRECT_OUTBOUND: string = '{"protocol":"freedom","tag":"direct","streamSettings":{"sockopt":'
++  + buildSockopt() + '}}';
+ const BLOCK_OUTBOUND: string = '{"protocol":"blackhole","tag":"block"}';
+ const DNS_OUT_OUTBOUND: string = '{"protocol":"dns","tag":"dns-out"}';
+ 
+@@ -382,13 +384,16 @@ function buildRouting(r: RoutingOptions): string {
+ }
+ 
+ export function buildTestConfig(server: ServerConfig): string {
+-  return '{' + q('outbounds') + ':[' + buildProxyOutbound(server) + ']}';
++  // 测速同样受 bufferSize 影响：不带 policy 时 arm64 默认 4KB pipe 会把测速结果压到远低于真实带宽
++  return '{' + q('policy') + ':' + LINK_POLICY
++    + ',' + q('outbounds') + ':[' + buildProxyOutbound(server) + ']}';
+ }
+ 
+ export function buildTestConfigPair(server: ServerConfig, singboxListenPort: number = TEST_SINGBOX_PORT): ConfigPair {
+   let pair = new ConfigPair();
+   if (usesSingboxKernel(server)) {
+-    pair.xrayConfig = '{' + q('outbounds') + ':['
++    pair.xrayConfig = '{' + q('policy') + ':' + LINK_POLICY
++      + ',' + q('outbounds') + ':['
+       + buildSocksProxyOutbound('127.0.0.1', singboxListenPort) + ']}';
+     pair.singboxConfig = buildTestSingboxConfig(server, singboxListenPort);
+   } else {
+@@ -397,11 +402,17 @@ export function buildTestConfigPair(server: ServerConfig, singboxListenPort: num
+   return pair;
+ }
+ 
++// bufferSize（KB）：每连接 pipe 缓冲。Xray 在 arm64 上的默认值只有 4KB（给低端设备省内存），
++// 写端每填满 4KB 就阻塞等读端取走，高带宽下变成频繁的 goroutine 切换与短写，吞吐被严重压制；
++// 桌面端默认是 512KB，这里对齐。代价是每条活跃连接最多多占 512KB 内存（按需增长，不是预分配）。
++const LINK_BUFFER_SIZE: number = 512;
++
+ const LINK_POLICY: string = '{"levels":{"0":{'
+   + q('handshake') + ':' + LINK_HANDSHAKE.toString() + ','
+   + q('connIdle') + ':' + LINK_CONN_IDLE.toString() + ','
+   + q('uplinkOnly') + ':' + LINK_UPLINK_ONLY.toString() + ','
+-  + q('downlinkOnly') + ':' + LINK_DOWNLINK_ONLY.toString()
++  + q('downlinkOnly') + ':' + LINK_DOWNLINK_ONLY.toString() + ','
++  + q('bufferSize') + ':' + LINK_BUFFER_SIZE.toString()
+   + '}}}';
+ 
+ function buildVpnXrayConfig(proxyOutbound: string, logErrorPath: string, routing: RoutingOptions,
+diff --git a/native/build_libxray.sh b/native/build_libxray.sh
+index 1319cac..0977276 100644
+--- a/native/build_libxray.sh
++++ b/native/build_libxray.sh
+@@ -60,7 +60,7 @@ echo "[3/4] cross-compiling libxray.a (openharmony/arm64, c-archive, with_utls)"
+   GOOS=openharmony GOARCH=arm64 CGO_ENABLED=1 \
+   CC="$CCWRAP_BIN" CGO_CFLAGS="" CGO_LDFLAGS="" \
+   PATH="$AR_DIR:$PATH" \
+-  "$OHOS_GO_BIN" build -tags with_utls -buildmode=c-archive -o libxray.a .
++  "$OHOS_GO_BIN" build -tags with_utls -trimpath -ldflags="-s -w" -buildmode=c-archive -o libxray.a .
+ )
+ 
+ # 4. copy into the app
+diff --git a/native/libxray/main.go b/native/libxray/main.go
+index 31d9339..601b90b 100644
+--- a/native/libxray/main.go
++++ b/native/libxray/main.go
+@@ -17,6 +17,7 @@ import (
+ 	"net"
+ 	"net/http"
+ 	"os"
++	"runtime/debug"
+ 	"strconv"
+ 	"sync"
+ 	"sync/atomic"
+@@ -328,4 +329,11 @@ done:
+ 	return C.double(-1)
+ }
+ 
++// The data plane allocates a buffer per packet batch; the default GC target
++// (100%) collects twice as often as needed on a phone with gigabytes free,
++// and every collection pauses the forwarding goroutines. 200% halves that.
++func init() {
++	debug.SetGCPercent(200)
++}
++
+ func main() {}
+diff --git a/native/libxray/xray-core/proxy/tun/tun_openharmony.go b/native/libxray/xray-core/proxy/tun/tun_openharmony.go
+index 0616492..a99952b 100644
+--- a/native/libxray/xray-core/proxy/tun/tun_openharmony.go
++++ b/native/libxray/xray-core/proxy/tun/tun_openharmony.go
+@@ -41,7 +41,7 @@ func NewTun(options *Config) (Tun, error) {
+ 	}
+ 
+ 	return &OpenHarmonyTun{
+-		fdTun:   newFdTun(fd, 0),
++		fdTun:   newFdTun(fd, vnetHeaderSize(fd)),
+ 		options: options,
+ 	}, nil
+ }
+@@ -94,3 +94,29 @@ func findOutboundInterface(tunIndex int, fixedName string) (*net.Interface, erro
+ 	}
+ 	return iface, nil
+ }
++
++// vnetHeaderSize reports the size of the virtio_net_hdr of the packets of fd, zero if it has none.
++// With it the kernel hands over TCP segments as large as they are (GRO) and takes such segments
++// back (GSO), and completes their checksums: without it every MTU-sized packet is a read, a
++// checksum in Go and a write, and the stack keeps its window at a quarter of what it could be.
++// The flag is set when the tun is created, so this only takes what VpnExtensionAbility made;
++// TUNSETOFFLOAD then turns the offloads on for it. Anything refused leaves the plain packets.
++func vnetHeaderSize(fd int) int {
++	ifr, err := unix.NewIfreq("")
++	if err != nil || unix.IoctlIfreq(fd, unix.TUNGETIFF, ifr) != nil {
++		return 0
++	}
++	if ifr.Uint16()&unix.IFF_VNET_HDR == 0 {
++		errors.LogInfo(context.Background(), "[tun] no virtio_net_hdr, packets stay MTU-sized")
++		return 0
++	}
++	size, err := unix.IoctlGetInt(fd, unix.TUNGETVNETHDRSZ)
++	if err != nil || size < vnetSize || size > packetRoom {
++		return 0
++	}
++	if unix.IoctlSetInt(fd, unix.TUNSETOFFLOAD, unix.TUN_F_CSUM|unix.TUN_F_TSO4|unix.TUN_F_TSO6) != nil {
++		return 0
++	}
++	errors.LogInfo(context.Background(), "[tun] virtio_net_hdr of ", size, " bytes, GSO/GRO on")
++	return size
++}

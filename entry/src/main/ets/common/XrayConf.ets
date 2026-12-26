@@ -251,7 +251,9 @@ function buildProxyOutbound(s: ServerConfig): string {
 const TUN_INBOUND: string = '{"tag":"tun-in","protocol":"tun","settings":{"name":"vpn-tun","mtu":1500,"userLevel":0}'
   + ',"sniffing":{"enabled":true,"destOverride":["http","tls","quic"],"routeOnly":true}}';
 const LOCAL_PROXY_INBOUND: string = '{"tag":"http-in","protocol":"http","listen":"127.0.0.1","port":10809,"settings":{"auth":"noauth"}}';
-const DIRECT_OUTBOUND: string = '{"protocol":"freedom","tag":"direct"}';
+// 直连出站同样吃 TCP 调优（bbr/TFO/保活）：国内直连流量占比不低，之前只有代理出站有 sockopt
+const DIRECT_OUTBOUND: string = '{"protocol":"freedom","tag":"direct","streamSettings":{"sockopt":'
+  + buildSockopt() + '}}';
 const BLOCK_OUTBOUND: string = '{"protocol":"blackhole","tag":"block"}';
 const DNS_OUT_OUTBOUND: string = '{"protocol":"dns","tag":"dns-out"}';
 
@@ -382,13 +384,16 @@ function buildRouting(r: RoutingOptions): string {
 }
 
 export function buildTestConfig(server: ServerConfig): string {
-  return '{' + q('outbounds') + ':[' + buildProxyOutbound(server) + ']}';
+  // 测速同样受 bufferSize 影响：不带 policy 时 arm64 默认 4KB pipe 会把测速结果压到远低于真实带宽
+  return '{' + q('policy') + ':' + LINK_POLICY
+    + ',' + q('outbounds') + ':[' + buildProxyOutbound(server) + ']}';
 }
 
 export function buildTestConfigPair(server: ServerConfig, singboxListenPort: number = TEST_SINGBOX_PORT): ConfigPair {
   let pair = new ConfigPair();
   if (usesSingboxKernel(server)) {
-    pair.xrayConfig = '{' + q('outbounds') + ':['
+    pair.xrayConfig = '{' + q('policy') + ':' + LINK_POLICY
+      + ',' + q('outbounds') + ':['
       + buildSocksProxyOutbound('127.0.0.1', singboxListenPort) + ']}';
     pair.singboxConfig = buildTestSingboxConfig(server, singboxListenPort);
   } else {
@@ -397,11 +402,17 @@ export function buildTestConfigPair(server: ServerConfig, singboxListenPort: num
   return pair;
 }
 
+// bufferSize（KB）：每连接 pipe 缓冲。Xray 在 arm64 上的默认值只有 4KB（给低端设备省内存），
+// 写端每填满 4KB 就阻塞等读端取走，高带宽下变成频繁的 goroutine 切换与短写，吞吐被严重压制；
+// 桌面端默认是 512KB，这里对齐。代价是每条活跃连接最多多占 512KB 内存（按需增长，不是预分配）。
+const LINK_BUFFER_SIZE: number = 512;
+
 const LINK_POLICY: string = '{"levels":{"0":{'
   + q('handshake') + ':' + LINK_HANDSHAKE.toString() + ','
   + q('connIdle') + ':' + LINK_CONN_IDLE.toString() + ','
   + q('uplinkOnly') + ':' + LINK_UPLINK_ONLY.toString() + ','
-  + q('downlinkOnly') + ':' + LINK_DOWNLINK_ONLY.toString()
+  + q('downlinkOnly') + ':' + LINK_DOWNLINK_ONLY.toString() + ','
+  + q('bufferSize') + ':' + LINK_BUFFER_SIZE.toString()
   + '}}}';
 
 function buildVpnXrayConfig(proxyOutbound: string, logErrorPath: string, routing: RoutingOptions,

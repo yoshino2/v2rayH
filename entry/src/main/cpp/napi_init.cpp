@@ -1,3 +1,4 @@
+#include <cstdlib>
 #include "napi/native_api.h"
 #include "libxray.h"
 
@@ -53,6 +54,7 @@ static napi_value NativeGetLastError(napi_env env, napi_callback_info info)
 
     napi_value ret;
     napi_create_string_utf8(env, msg != nullptr ? msg : "", NAPI_AUTO_LENGTH, &ret);
+    free(msg);
     return ret;
 }
 
@@ -140,6 +142,7 @@ static napi_value NativeGetSingboxError(napi_env env, napi_callback_info info)
 
     napi_value ret;
     napi_create_string_utf8(env, msg != nullptr ? msg : "", NAPI_AUTO_LENGTH, &ret);
+    free(msg);
     return ret;
 }
 
