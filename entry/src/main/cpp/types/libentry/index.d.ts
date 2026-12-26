@@ -1,0 +1,14 @@
+export const startXray: (config: string) => number;
+export const stopXray: () => number;
+export const isXrayRunning: () => number;
+export const getLastError: () => string;
+export const getCoreVersion: () => string;
+export const startVpnTun: (fd: number, config: string, assetDir: string) => number;
+export const stopVpn: () => number;
+export const measureDelay: (config: string, singboxConfig: string, testUrl: string) => Promise<number>;
+export const measureDownload: (config: string, singboxConfig: string, testUrl: string, maxBytes: number) => Promise<number>;
+export const startSingbox: (config: string) => number;
+export const stopSingbox: () => number;
+export const isSingboxRunning: () => number;
+export const getSingboxVersion: () => string;
+export const getSingboxError: () => string;

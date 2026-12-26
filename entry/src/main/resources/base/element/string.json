@@ -1,0 +1,20 @@
+{
+  "string": [
+    {
+      "name": "module_desc",
+      "value": "v2rayH entry module"
+    },
+    {
+      "name": "EntryAbility_desc",
+      "value": "v2rayH"
+    },
+    {
+      "name": "EntryAbility_label",
+      "value": "v2rayH"
+    },
+    {
+      "name": "read_pasteboard_reason",
+      "value": "用于从剪贴板读取并导入节点链接"
+    }
+  ]
+}

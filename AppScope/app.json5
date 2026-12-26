@@ -1,0 +1,11 @@
+{
+  "app": {
+    "bundleName": "com.xii.v2rayh",
+    "vendor": "example",
+    "versionCode": 10013,
+    "versionName": "0.3.7",
+    "buildVersion": "1",
+    "icon": "$media:icon",
+    "label": "$string:app_name"
+  }
+}
